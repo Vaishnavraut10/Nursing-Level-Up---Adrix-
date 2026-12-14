@@ -7,10 +7,12 @@ import type { AnswerOption, StudentQuestion } from '@/types';
 import { Alert, Button, Card, cx } from '@/components/ui';
 import { LogoMark } from '@/components/navigation/Logo';
 import { api, ApiClientError, errorMessage } from '@/lib/api';
+import { LanguageToggle, useTestLanguage } from './LanguageToggle';
+import { pickLocalizedText } from '@/lib/bilingual';
 
 interface StartResponse {
   attempt: { id: string; started_at: string; expires_at: string; server_now: string; duration_minutes: number; resumed: boolean };
-  test: { id: string; title: string; instructions: string | null };
+  test: { id: string; title: string; title_mr?: string | null; instructions: string | null; instructions_mr?: string | null };
   questions: StudentQuestion[];
   saved_answers: { questionId: string; selectedAnswer: AnswerOption | null }[];
 }
@@ -30,19 +32,24 @@ function formatClock(ms: number) {
 export function TestRunner({
   testSeriesId,
   title,
+  titleMr = null,
   durationMinutes,
   questionCount,
   negativeMarks = 0,
   instructions,
+  instructionsMr = null,
 }: {
   testSeriesId: string;
   title: string;
+  titleMr?: string | null;
   durationMinutes: number;
   questionCount: number;
   negativeMarks?: number;
   instructions: string | null;
+  instructionsMr?: string | null;
 }) {
   const router = useRouter();
+  const [lang, setLang] = useTestLanguage('en');
   const [phase, setPhase] = useState<'intro' | 'starting' | 'running' | 'submitting' | 'error'>('intro');
   const [error, setError] = useState<string | null>(null);
   const [data, setData] = useState<StartResponse | null>(null);
@@ -411,28 +418,44 @@ export function TestRunner({
 
   // ---------------------------------------------------------------- screens
   if (phase === 'intro' || phase === 'starting' || phase === 'error') {
+    const introTitle = pickLocalizedText(title, titleMr, lang);
+    const introInstructions = pickLocalizedText(instructions, instructionsMr, lang);
     return (
       <div className="mx-auto flex min-h-dvh max-w-xl flex-col justify-center px-4 py-10">
-        <Link href={`/test-series/${testSeriesId}`} className="mb-6 flex items-center gap-2 text-sm text-muted hover:text-brand-600">
-          <LogoMark className="size-6" /> ← Back to test details
-        </Link>
+        <div className="mb-6 flex items-center justify-between gap-3">
+          <Link href={`/test-series/${testSeriesId}`} className="flex items-center gap-2 text-sm text-muted hover:text-brand-600">
+            <LogoMark className="size-6" /> ← Back to test details
+          </Link>
+          <LanguageToggle lang={lang} onChange={setLang} />
+        </div>
         <Card className="p-7 sm:p-9">
-          <div className="text-xs font-semibold uppercase tracking-[0.14em] text-brand-600">Before you begin</div>
-          <h1 className="mt-2 text-2xl font-semibold leading-snug">{title}</h1>
-          <div className="mt-5 grid grid-cols-3 gap-3 text-sm">
-            <div className="rounded-lg bg-sunken p-3"><div className="text-muted">Questions</div><div className="font-serif text-xl">{questionCount}</div></div>
-            <div className="rounded-lg bg-sunken p-3"><div className="text-muted">Time limit</div><div className="font-serif text-xl">{durationMinutes} min</div></div>
-            <div className="rounded-lg bg-sunken p-3"><div className="text-muted">Negative marks</div><div className="font-serif text-xl">{negativeMarks > 0 ? `-${negativeMarks}` : 'None'}</div></div>
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-xs font-semibold uppercase tracking-[0.14em] text-brand-600">
+              {lang === 'mr' ? 'सुरू करण्यापूर्वी' : 'Before you begin'}
+            </div>
+            <span className="rounded-full bg-purple-50 px-2.5 py-0.5 text-[11px] font-semibold text-purple-700">
+              EN • मराठी
+            </span>
           </div>
-          {instructions && (
+          <h1 className="mt-2 text-2xl font-semibold leading-snug">{introTitle}</h1>
+          <div className="mt-5 grid grid-cols-3 gap-3 text-sm">
+            <div className="rounded-lg bg-sunken p-3"><div className="text-muted">{lang === 'mr' ? 'प्रश्न' : 'Questions'}</div><div className="font-serif text-xl">{questionCount}</div></div>
+            <div className="rounded-lg bg-sunken p-3"><div className="text-muted">{lang === 'mr' ? 'वेळ मर्यादा' : 'Time limit'}</div><div className="font-serif text-xl">{durationMinutes} min</div></div>
+            <div className="rounded-lg bg-sunken p-3"><div className="text-muted">{lang === 'mr' ? 'नकारात्मक गुण' : 'Negative marks'}</div><div className="font-serif text-xl">{negativeMarks > 0 ? `-${negativeMarks}` : 'None'}</div></div>
+          </div>
+          {introInstructions && (
             <ul className="mt-5 space-y-1.5 text-sm text-ink-2">
-              {instructions.split('\n').filter(Boolean).map((l, i) => <li key={i}>• {l}</li>)}
+              {introInstructions.split('\n').filter(Boolean).map((l, i) => <li key={i}>• {l}</li>)}
             </ul>
           )}
-          <p className="mt-4 text-xs text-muted">Tip: use keys A–D (or 1–4) to answer and ←/→ to move between questions.</p>
+          <p className="mt-4 text-xs text-muted">
+            {lang === 'mr'
+              ? 'टीप: चाचणी दरम्यानही तुम्ही कधीही वरच्या बारमधून English आणि मराठी भाषा बदलू शकता.'
+              : 'Tip: You can switch between English and मराठी anytime during the test. Keys A–D (or 1–4) select answers and ←/→ move between questions.'}
+          </p>
           {error && <Alert className="mt-5">{error}</Alert>}
           <Button size="lg" className="mt-6 w-full" onClick={begin} loading={phase === 'starting'} data-testid="begin-test">
-            {phase === 'error' ? 'Try again' : 'Begin test'}
+            {phase === 'error' ? 'Try again' : lang === 'mr' ? 'चाचणी सुरू करा (Begin test)' : 'Begin test'}
           </Button>
         </Card>
       </div>
@@ -442,6 +465,8 @@ export function TestRunner({
   if (!data || !current) return null;
   const lowTime = remaining < 60_000;
   const q = current;
+  const activeTitle = pickLocalizedText(data.test.title, data.test.title_mr, lang);
+  const activeQuestionText = pickLocalizedText(q.question_text, q.question_text_mr, lang);
 
   return (
     <div
@@ -497,10 +522,10 @@ export function TestRunner({
 
       {/* Top bar */}
       <header className="sticky top-0 z-20 border-b border-line bg-surface">
-        <div className="mx-auto flex h-14 max-w-6xl items-center gap-3 px-4">
+        <div className="mx-auto flex h-14 max-w-6xl items-center gap-2 sm:gap-3 px-4">
           <LogoMark className="size-7 shrink-0" />
           <div className="min-w-0 flex-1">
-            <div className="truncate text-sm font-medium">{data.test.title}</div>
+            <div className="truncate text-sm font-medium">{activeTitle}</div>
             <div className="text-xs text-muted">
               {counts.answered}/{questions.length} answered
               <span className="ml-2 hidden sm:inline">
@@ -508,8 +533,9 @@ export function TestRunner({
               </span>
             </div>
           </div>
+          <LanguageToggle lang={lang} onChange={setLang} compact />
           <div
-            className={cx('rounded-lg px-3 py-1.5 font-mono text-base font-semibold tabular-nums', lowTime ? 'bg-bad-50 text-bad' : 'bg-sunken text-ink')}
+            className={cx('rounded-lg px-2.5 sm:px-3 py-1.5 font-mono text-sm sm:text-base font-semibold tabular-nums', lowTime ? 'bg-bad-50 text-bad' : 'bg-sunken text-ink')}
             role="timer"
             aria-live={lowTime ? 'assertive' : 'off'}
             aria-label="Time remaining"
@@ -540,10 +566,16 @@ export function TestRunner({
                 {marked.has(q.id) ? 'Marked for review' : 'Mark for review'}
               </button>
             </div>
-            <p id="question-text" className="mt-5 font-serif text-lg leading-relaxed text-ink sm:text-xl">{q.question_text}</p>
+            <p id="question-text" className="mt-5 font-serif text-lg leading-relaxed text-ink sm:text-xl">{activeQuestionText}</p>
             <div className="mt-6 space-y-2.5" role="radiogroup" aria-labelledby="question-text">
               {LETTERS.map((letter) => {
                 const selected = answers[q.id] === letter;
+                const lower = letter.toLowerCase();
+                const optionText = pickLocalizedText(
+                  q[`option_${lower}` as 'option_a'],
+                  q[`option_${lower}_mr` as 'option_a_mr'],
+                  lang,
+                );
                 return (
                   <button
                     key={letter}
@@ -558,7 +590,7 @@ export function TestRunner({
                   >
                     <span className={cx('flex size-7 shrink-0 items-center justify-center rounded-full border text-xs font-semibold',
                       selected ? 'border-brand-600 bg-brand-600 text-white' : 'border-line-strong text-ink-2')}>{letter}</span>
-                    <span className="pt-0.5 text-[0.95rem] text-ink">{q[`option_${letter.toLowerCase()}` as 'option_a']}</span>
+                    <span className="pt-0.5 text-[0.95rem] text-ink">{optionText}</span>
                   </button>
                 );
               })}

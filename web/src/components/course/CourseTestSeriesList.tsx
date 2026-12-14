@@ -4,6 +4,8 @@ import { useState, useMemo } from 'react';
 import Link from 'next/link';
 import type { PublicTestSeries } from '@/types';
 import { ButtonLink } from '@/components/ui';
+import { LanguageToggle, useTestLanguage } from '@/components/test/LanguageToggle';
+import { pickLocalizedText } from '@/lib/bilingual';
 export { ScrollToTestSeriesButton } from './ScrollToTestSeriesButton';
 
 interface CourseTestSeriesListProps {
@@ -14,6 +16,7 @@ interface CourseTestSeriesListProps {
 export function CourseTestSeriesList({ series, hasCourseAccess }: CourseTestSeriesListProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [filter, setFilter] = useState<'all' | 'ready' | 'upcoming'>('all');
+  const [lang, setLang] = useTestLanguage('en');
 
   const availableCount = series.filter((s) => s.has_access).length;
   const upcomingCount = series.filter((s) => !s.has_access && s.access === 'PURCHASED').length;
@@ -31,7 +34,9 @@ export function CourseTestSeriesList({ series, hasCourseAccess }: CourseTestSeri
       list = list.filter(
         (s) =>
           s.title.toLowerCase().includes(q) ||
-          (s.description && s.description.toLowerCase().includes(q)),
+          (s.title_mr && s.title_mr.toLowerCase().includes(q)) ||
+          (s.description && s.description.toLowerCase().includes(q)) ||
+          (s.description_mr && s.description_mr.toLowerCase().includes(q)),
       );
     }
     return list;
@@ -56,8 +61,9 @@ export function CourseTestSeriesList({ series, hasCourseAccess }: CourseTestSeri
           </p>
         </div>
 
-        {/* Filter buttons */}
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0 scrollbar-none">
+        {/* Filter buttons + Language Switcher */}
+        <div className="flex flex-wrap items-center gap-2 overflow-x-auto pb-1 sm:pb-0 scrollbar-none">
+          <LanguageToggle lang={lang} onChange={setLang} compact />
           <button
             type="button"
             onClick={() => setFilter('all')}
@@ -152,9 +158,9 @@ export function CourseTestSeriesList({ series, hasCourseAccess }: CourseTestSeri
                 ? 'Day 1 (Immediate)'
                 : `Day ${ts.release_after_days + 1} (5:00 PM IST)`;
 
-            // If unlocked or free, direct destination is to solve the test immediately
             const canSolve = isUnlocked || ts.is_free;
-            const targetUrl = canSolve ? `/tests/${ts.id}` : '#enrollment';
+            const displayTitle = pickLocalizedText(ts.title, ts.title_mr, lang);
+            const displayDesc = pickLocalizedText(ts.description, ts.description_mr, lang);
 
             return (
               <div
@@ -175,6 +181,9 @@ export function CourseTestSeriesList({ series, hasCourseAccess }: CourseTestSeri
                       <span className="inline-flex items-center gap-1.5 rounded-full bg-paper px-2.5 py-0.5 text-[11px] font-semibold text-muted ring-1 ring-line/70">
                         <span className="size-1.5 rounded-full bg-brand-500" />
                         {dayLabel}
+                      </span>
+                      <span className="hidden sm:inline-flex items-center rounded-full bg-purple-50 px-2 py-0.5 text-[10px] font-semibold text-purple-700 ring-1 ring-purple-200/70">
+                        EN • मराठी
                       </span>
                     </div>
 
@@ -224,11 +233,11 @@ export function CourseTestSeriesList({ series, hasCourseAccess }: CourseTestSeri
                   <h3 className="mt-3 font-serif text-lg font-semibold leading-snug text-ink transition-colors group-hover:text-brand-700">
                     {ts.user_attempt?.status === 'COMPLETED' ? (
                       <Link href={`/results/${ts.user_attempt.id}`} title="View your attempt result">
-                        {ts.title}
+                        {displayTitle}
                       </Link>
                     ) : canSolve ? (
                       <Link href={`/tests/${ts.id}`} title={ts.user_attempt?.status === 'IN_PROGRESS' ? 'Resume test' : 'Solve test'}>
-                        {ts.title}
+                        {displayTitle}
                       </Link>
                     ) : (
                       <a
@@ -240,13 +249,13 @@ export function CourseTestSeriesList({ series, hasCourseAccess }: CourseTestSeri
                         }}
                         title="Enroll in course to unlock"
                       >
-                        {ts.title}
+                        {displayTitle}
                       </a>
                     )}
                   </h3>
-                  {ts.description && (
+                  {displayDesc && (
                     <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-muted">
-                      {ts.description}
+                      {displayDesc}
                     </p>
                   )}
                 </div>

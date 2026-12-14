@@ -6,12 +6,13 @@ import type { TestSeriesInput } from '../../validation';
 import { uuidSchema } from '../../validation';
 import { logAudit } from './auditService';
 import * as courseService from './courseService';
+import { resolveBilingualTestSeries } from '../translation';
 
 // question_count is derived from APPROVED questions at query time, never stored (Database doc §3).
 const QUESTION_COUNT = `(SELECT COUNT(*) FROM questions q WHERE q.test_series_id = ts.id AND q.review_status = 'APPROVED')::int`;
 
-const PUBLIC_COLUMNS = `ts.id, ts.title, ts.description, ts.price, ts.currency, ts.is_free, ts.duration_minutes,
-  ts.negative_marks::float AS negative_marks, ts.instructions, ts.published_at, ts.course_id, ts.release_after_days, ${QUESTION_COUNT} AS question_count,
+const PUBLIC_COLUMNS = `ts.id, ts.title, ts.title_mr, ts.description, ts.description_mr, ts.price, ts.currency, ts.is_free, ts.duration_minutes,
+  ts.negative_marks::float AS negative_marks, ts.instructions, ts.instructions_mr, ts.source_language, ts.published_at, ts.course_id, ts.release_after_days, ${QUESTION_COUNT} AS question_count,
   COALESCE(
     (SELECT c.thumbnail_key FROM courses c WHERE c.id = ts.course_id),
     (SELECT c2.thumbnail_key FROM courses c2 WHERE c2.status = 'PUBLISHED' ORDER BY c2.created_at LIMIT 1)
@@ -41,8 +42,8 @@ const PUBLIC_COLUMNS = `ts.id, ts.title, ts.description, ts.price, ts.currency, 
     (SELECT c14.discount_price FROM courses c14 WHERE c14.status = 'PUBLISHED' ORDER BY c14.created_at LIMIT 1)
   ) AS course_discount_price`;
 
-const ADMIN_COLUMNS = `ts.id, ts.title, ts.description, ts.price, ts.currency, ts.is_free, ts.duration_minutes,
-  ts.negative_marks::float AS negative_marks, ts.status, ts.instructions, ts.course_id, ts.release_after_days, ts.created_at, ts.updated_at, ts.published_at, ${QUESTION_COUNT} AS question_count`;
+const ADMIN_COLUMNS = `ts.id, ts.title, ts.title_mr, ts.description, ts.description_mr, ts.price, ts.currency, ts.is_free, ts.duration_minutes,
+  ts.negative_marks::float AS negative_marks, ts.status, ts.instructions, ts.instructions_mr, ts.source_language, ts.course_id, ts.release_after_days, ts.created_at, ts.updated_at, ts.published_at, ${QUESTION_COUNT} AS question_count`;
 
 /**
  * IST release time: 5:00 PM IST = 11:30 UTC.
@@ -116,13 +117,17 @@ function toPublic(
   return {
     id: row.id,
     title: row.title,
+    title_mr: row.title_mr ?? null,
     description: row.description,
+    description_mr: row.description_mr ?? null,
     price: row.price,
     currency: row.currency,
     is_free: isFree,
     duration_minutes: row.duration_minutes,
     negative_marks: Number(row.negative_marks ?? 0),
     instructions: row.instructions,
+    instructions_mr: row.instructions_mr ?? null,
+    source_language: row.source_language ?? 'en',
     published_at: row.published_at,
     question_count: row.question_count,
     access,
@@ -255,6 +260,7 @@ export async function getPublished(id: string, viewer: User | null): Promise<Pub
     [id],
   );
   if (!row) return null;
+  const translatedRow = await ensureSeriesTranslated(row);
 
   let hasCourseAccess = false;
   let accessStartedAt: Date | null = null;
@@ -292,7 +298,7 @@ export async function getPublished(id: string, viewer: User | null): Promise<Pub
     if (a) userAttempt = a;
   }
 
-  return toPublic(row, viewer, hasCourseAccess, accessStartedAt, userAttempt);
+  return toPublic(translatedRow, viewer, hasCourseAccess, accessStartedAt, userAttempt);
 }
 
 /** Check if a user has access to a specific test series (considering drip schedule). */
@@ -352,7 +358,7 @@ export async function adminList(opts: {
   const params: unknown[] = [];
   if (opts.q) {
     params.push(`%${opts.q}%`);
-    where.push(`ts.title ILIKE $${params.length}`);
+    where.push(`(ts.title ILIKE $${params.length} OR ts.title_mr ILIKE $${params.length})`);
   }
   if (opts.status) {
     params.push(opts.status);
@@ -396,36 +402,123 @@ async function assertPublishable(id: string, db?: Parameters<typeof query>[2]) {
   if (count === 0) throw new ApiError(409, 'CONFLICT', 'Add at least one approved question before publishing');
 }
 
+export async function ensureSeriesTranslated<
+  T extends {
+    id: string;
+    title: string;
+    title_mr?: string | null;
+    description?: string | null;
+    description_mr?: string | null;
+    instructions?: string | null;
+    instructions_mr?: string | null;
+    source_language?: 'en' | 'mr';
+  },
+>(row: T): Promise<T> {
+  const needsTranslation =
+    !row.title_mr ||
+    (Boolean(row.description) && !row.description_mr) ||
+    (Boolean(row.instructions) && !row.instructions_mr);
+  if (!needsTranslation) return row;
+
+  const resolved = await resolveBilingualTestSeries({
+    title: row.title,
+    title_mr: row.title_mr ?? null,
+    description: row.description ?? null,
+    description_mr: row.description_mr ?? null,
+    instructions: row.instructions ?? null,
+    instructions_mr: row.instructions_mr ?? null,
+    source_language: row.source_language,
+  });
+
+  await query(
+    `UPDATE test_series
+        SET title = $2, title_mr = $3, description = $4, description_mr = $5,
+            instructions = $6, instructions_mr = $7, source_language = $8
+      WHERE id = $1`,
+    [
+      row.id,
+      resolved.title,
+      resolved.title_mr,
+      resolved.description,
+      resolved.description_mr,
+      resolved.instructions,
+      resolved.instructions_mr,
+      resolved.source_language,
+    ],
+  ).catch(() => {});
+
+  return { ...row, ...resolved };
+}
+
 export async function create(input: TestSeriesInput, admin: User) {
+  if (input.status === 'PUBLISHED') {
+    throw new ApiError(409, 'CONFLICT', 'Create the test as a draft, add questions, then publish it');
+  }
+  const bilingual = await resolveBilingualTestSeries(input);
   return transaction(async (db) => {
-    if (input.status === 'PUBLISHED') {
-      throw new ApiError(409, 'CONFLICT', 'Create the test as a draft, add questions, then publish it');
-    }
     const row = await queryOne<{ id: string }>(
-      `INSERT INTO test_series (title, description, price, currency, is_free, duration_minutes, negative_marks, status, instructions, created_by, course_id, release_after_days)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id`,
-      [input.title, input.description, input.price, input.currency, input.is_free, input.duration_minutes,
-        input.negative_marks ?? 0, input.status, input.instructions, admin.id, input.course_id ?? null, input.release_after_days ?? 0],
+      `INSERT INTO test_series (
+         title, title_mr, description, description_mr, price, currency, is_free, duration_minutes,
+         negative_marks, status, instructions, instructions_mr, source_language, created_by, course_id, release_after_days
+       )
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING id`,
+      [
+        bilingual.title,
+        bilingual.title_mr,
+        bilingual.description,
+        bilingual.description_mr,
+        input.price,
+        input.currency,
+        input.is_free,
+        input.duration_minutes,
+        input.negative_marks ?? 0,
+        input.status,
+        bilingual.instructions,
+        bilingual.instructions_mr,
+        bilingual.source_language,
+        admin.id,
+        input.course_id ?? null,
+        input.release_after_days ?? 0,
+      ],
       db,
     );
-    await logAudit(admin.id, 'TEST_CREATED', 'test_series', row!.id, { title: input.title }, db);
+    await logAudit(admin.id, 'TEST_CREATED', 'test_series', row!.id, { title: bilingual.title }, db);
     return row!.id;
   });
 }
 
 export async function update(id: string, input: TestSeriesInput, admin: User) {
+  const bilingual = await resolveBilingualTestSeries(input);
   return transaction(async (db) => {
     const existing = await queryOne<{ status: TestStatus }>(`SELECT status FROM test_series WHERE id = $1 FOR UPDATE`, [id], db);
     if (!existing) throw Errors.notFound('Test series');
     if (input.status === 'PUBLISHED' && existing.status !== 'PUBLISHED') await assertPublishable(id, db);
     await query(
       `UPDATE test_series
-          SET title = $2, description = $3, price = $4, currency = $5, is_free = $6, duration_minutes = $7,
-              negative_marks = $8, status = $9, instructions = $10, course_id = $11, release_after_days = $12,
-              published_at = CASE WHEN $9::test_status = 'PUBLISHED' AND published_at IS NULL THEN now() ELSE published_at END
+          SET title = $2, title_mr = $3, description = $4, description_mr = $5,
+              price = $6, currency = $7, is_free = $8, duration_minutes = $9,
+              negative_marks = $10, status = $11, instructions = $12, instructions_mr = $13,
+              source_language = $14, course_id = $15, release_after_days = $16,
+              published_at = CASE WHEN $11::test_status = 'PUBLISHED' AND published_at IS NULL THEN now() ELSE published_at END
         WHERE id = $1`,
-      [id, input.title, input.description, input.price, input.currency, input.is_free, input.duration_minutes,
-        input.negative_marks ?? 0, input.status, input.instructions, input.course_id ?? null, input.release_after_days ?? 0],
+      [
+        id,
+        bilingual.title,
+        bilingual.title_mr,
+        bilingual.description,
+        bilingual.description_mr,
+        input.price,
+        input.currency,
+        input.is_free,
+        input.duration_minutes,
+        input.negative_marks ?? 0,
+        input.status,
+        bilingual.instructions,
+        bilingual.instructions_mr,
+        bilingual.source_language,
+        input.course_id ?? null,
+        input.release_after_days ?? 0,
+      ],
       db,
     );
     await logAudit(admin.id, 'TEST_UPDATED', 'test_series', id, { fields: Object.keys(input) }, db);

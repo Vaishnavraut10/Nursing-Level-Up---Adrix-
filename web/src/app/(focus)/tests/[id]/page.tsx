@@ -36,10 +36,12 @@ export default async function TestPage({ params }: { params: Promise<{ id: strin
     <TestRunner
       testSeriesId={series.id}
       title={series.title}
+      titleMr={series.title_mr ?? null}
       durationMinutes={series.duration_minutes}
       questionCount={series.question_count}
       negativeMarks={series.negative_marks}
       instructions={series.instructions}
+      instructionsMr={series.instructions_mr ?? null}
     />
   );
 }

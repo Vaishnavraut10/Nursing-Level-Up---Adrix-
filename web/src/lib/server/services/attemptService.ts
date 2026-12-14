@@ -2,8 +2,8 @@ import 'server-only';
 import { query, queryOne, transaction } from '../db';
 import { ApiError, Errors } from '../../errors';
 import type { AnswerOption, Attempt, AttemptResult, AttemptStatus, Progress, ReviewItem, StudentQuestion, User } from '@/types';
-import { hasPurchased } from './testSeriesService';
-import { listForAttempt, approvedIdsForSeries } from './questionService';
+import { hasPurchased, ensureSeriesTranslated } from './testSeriesService';
+import { listForAttempt, approvedIdsForSeries, ensureQuestionsTranslated } from './questionService';
 import { scoreAttempt } from '../scoring';
 
 /** Extra seconds allowed after the timer ends for the auto-submit request to arrive. */
@@ -23,7 +23,13 @@ export interface StartedAttempt {
     duration_minutes: number;
     resumed: boolean;
   };
-  test: { id: string; title: string; instructions: string | null };
+  test: {
+    id: string;
+    title: string;
+    title_mr: string | null;
+    instructions: string | null;
+    instructions_mr: string | null;
+  };
   questions: StudentQuestion[];
   saved_answers: { questionId: string; selectedAnswer: AnswerOption | null }[];
 }
@@ -34,9 +40,18 @@ export interface StartedAttempt {
  * a duplicate. Returned questions never include correct answers.
  */
 export async function start(user: User, testSeriesId: string): Promise<StartedAttempt> {
-  return transaction(async (db) => {
-    const series = await queryOne<{ id: string; title: string; instructions: string | null; is_free: boolean; duration_minutes: number }>(
-      `SELECT ts.id, ts.title, ts.instructions, ts.is_free, ts.duration_minutes
+  const txResult = await transaction(async (db) => {
+    const series = await queryOne<{
+      id: string;
+      title: string;
+      title_mr: string | null;
+      instructions: string | null;
+      instructions_mr: string | null;
+      source_language: 'en' | 'mr';
+      is_free: boolean;
+      duration_minutes: number;
+    }>(
+      `SELECT ts.id, ts.title, ts.title_mr, ts.instructions, ts.instructions_mr, ts.source_language, ts.is_free, ts.duration_minutes
          FROM test_series ts
          LEFT JOIN courses c ON c.id = ts.course_id
         WHERE ts.id = $1 AND ts.status = 'PUBLISHED'
@@ -129,7 +144,8 @@ export async function start(user: User, testSeriesId: string): Promise<StartedAt
       db,
     );
     return {
-      attempt: {
+      series,
+      attemptMeta: {
         id: attempt.id,
         started_at: attempt.started_at,
         expires_at: times!.expires_at,
@@ -137,11 +153,29 @@ export async function start(user: User, testSeriesId: string): Promise<StartedAt
         duration_minutes: series.duration_minutes,
         resumed,
       },
-      test: { id: series.id, title: series.title, instructions: series.instructions },
       questions,
       saved_answers: saved.map((s) => ({ questionId: s.question_id, selectedAnswer: s.selected_answer })),
     };
   });
+
+  // Ensure both English & Marathi are populated & cached in PostgreSQL outside the transaction
+  const [translatedSeries, translatedQuestions] = await Promise.all([
+    ensureSeriesTranslated(txResult.series),
+    ensureQuestionsTranslated(txResult.questions),
+  ]);
+
+  return {
+    attempt: txResult.attemptMeta,
+    test: {
+      id: translatedSeries.id,
+      title: translatedSeries.title,
+      title_mr: translatedSeries.title_mr ?? null,
+      instructions: translatedSeries.instructions ?? null,
+      instructions_mr: translatedSeries.instructions_mr ?? null,
+    },
+    questions: translatedQuestions,
+    saved_answers: txResult.saved_answers,
+  };
 }
 
 async function loadOwnedOpenAttempt(
@@ -269,8 +303,16 @@ export async function submit(
 
 /** GET /api/results/:id — owner or admin only; review (incl. correct answers) only after completion. */
 export async function getResult(user: User, attemptId: string): Promise<AttemptResult> {
-  const attempt = await queryOne<AttemptRow & { test_title: string; duration_minutes: number; user_name: string; user_email: string }>(
-    `SELECT ${ATTEMPT_COLUMNS}, a.question_ids, ts.title AS test_title, ts.duration_minutes,
+  const attempt = await queryOne<
+    AttemptRow & {
+      test_title: string;
+      test_title_mr: string | null;
+      duration_minutes: number;
+      user_name: string;
+      user_email: string;
+    }
+  >(
+    `SELECT ${ATTEMPT_COLUMNS}, a.question_ids, ts.title AS test_title, ts.title_mr AS test_title_mr, ts.duration_minutes,
             u.name AS user_name, u.email AS user_email
        FROM attempts a JOIN test_series ts ON ts.id = a.test_series_id JOIN users u ON u.id = a.user_id
       WHERE a.id = $1`,
@@ -280,18 +322,35 @@ export async function getResult(user: User, attemptId: string): Promise<AttemptR
   if (attempt.user_id !== user.id && user.role !== 'ADMIN') throw Errors.forbidden('This result belongs to another student');
   if (attempt.status !== 'COMPLETED') throw Errors.conflict('This attempt has not been submitted yet');
 
-  const review = await query<ReviewItem>(
-    `SELECT q.id AS question_id, ord.n::int AS question_order, q.question_text, q.option_a, q.option_b, q.option_c,
-            q.option_d, q.correct_answer, q.explanation, ua.selected_answer, ua.is_correct
+  const rawReview = await query<ReviewItem>(
+    `SELECT q.id AS question_id, ord.n::int AS question_order, q.question_text, q.question_text_mr,
+            q.option_a, q.option_a_mr, q.option_b, q.option_b_mr, q.option_c, q.option_c_mr,
+            q.option_d, q.option_d_mr, q.correct_answer, q.explanation, q.explanation_mr,
+            ua.selected_answer, ua.is_correct
        FROM unnest($2::uuid[]) WITH ORDINALITY AS ord(id, n)
        JOIN questions q ON q.id = ord.id
        LEFT JOIN user_answers ua ON ua.attempt_id = $1 AND ua.question_id = q.id
       ORDER BY ord.n`,
     [attemptId, attempt.question_ids],
   );
+
+  const [seriesTranslated, review] = await Promise.all([
+    ensureSeriesTranslated({
+      id: attempt.test_series_id,
+      title: attempt.test_title,
+      title_mr: attempt.test_title_mr,
+    }),
+    ensureQuestionsTranslated(rawReview),
+  ]);
+
   const { question_ids: _omit, ...rest } = attempt;
   void _omit;
-  return { ...rest, review };
+  return {
+    ...rest,
+    test_title: seriesTranslated.title,
+    test_title_mr: seriesTranslated.title_mr ?? null,
+    review,
+  };
 }
 
 export async function listForUser(userId: string, limit = 50): Promise<Attempt[]> {

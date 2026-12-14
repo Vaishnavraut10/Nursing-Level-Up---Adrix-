@@ -10,6 +10,7 @@ import { parseTextMcqs } from '../importParsers';
 import { getSettings } from './settingsService';
 import { insertMany } from './questionService';
 import { logAudit } from './auditService';
+import { resolveBilingualQuestions } from '../translation';
 
 export const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
 
@@ -142,10 +143,11 @@ export async function runGenerate(admin: User, doc: Awaited<ReturnType<typeof be
       questions = result.questions;
       provider = result.provider;
     }
+    const bilingualQuestions = await resolveBilingualQuestions(questions);
     await transaction(async (db) => {
       // Regenerating replaces earlier unreviewed drafts from this document instead of piling up duplicates.
       await query(`DELETE FROM questions WHERE source_document_id = $1 AND review_status = 'PENDING_REVIEW'`, [doc.id], db);
-      await insertMany(db, doc.test_series_id!, questions, { source: 'AI_GENERATED', reviewStatus: 'PENDING_REVIEW', documentId: doc.id });
+      await insertMany(db, doc.test_series_id!, bilingualQuestions, { source: 'AI_GENERATED', reviewStatus: 'PENDING_REVIEW', documentId: doc.id });
       await query(`UPDATE documents SET status = 'GENERATED', ai_provider = $2 WHERE id = $1`, [doc.id, provider], db);
     });
     await logAudit(admin.id, 'DOCUMENT_GENERATED', 'document', doc.id, { count: questions.length, provider });
@@ -157,7 +159,8 @@ export async function runGenerate(admin: User, doc: Awaited<ReturnType<typeof be
 export async function preview(id: string) {
   await get(id);
   return query<Question>(
-    `SELECT id, test_series_id, question_text, option_a, option_b, option_c, option_d, correct_answer, explanation,
+    `SELECT id, test_series_id, question_text, question_text_mr, option_a, option_a_mr, option_b, option_b_mr,
+            option_c, option_c_mr, option_d, option_d_mr, correct_answer, explanation, explanation_mr, source_language,
             question_order, source, source_document_id, review_status, created_at, updated_at
        FROM questions WHERE source_document_id = $1 AND review_status IN ('PENDING_REVIEW', 'REJECTED')
       ORDER BY question_order`,

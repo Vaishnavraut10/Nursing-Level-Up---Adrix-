@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { ButtonLink, Container, EmptyState } from '@/components/ui';
-import { ScoreSummary, QuestionReview } from '@/components/results/ResultView';
+import { BilingualResultView } from '@/components/results/ResultView';
 import { requireUserPage } from '@/lib/server/session';
 import { getResult } from '@/lib/server/services/attemptService';
 import { ApiError } from '@/lib/errors';
@@ -37,12 +37,7 @@ export default async function ResultPage({ params }: { params: Promise<{ id: str
 
   return (
     <Container className="max-w-4xl py-12">
-      <ScoreSummary result={result} />
-      <div className="mt-6 flex flex-wrap gap-2">
-        <ButtonLink href="/dashboard" variant="secondary">Back to dashboard</ButtonLink>
-      </div>
-      <h2 className="mb-4 mt-12 text-2xl font-semibold">Question-wise review</h2>
-      <QuestionReview result={result} />
+      <BilingualResultView result={result} />
     </Container>
   );
 }

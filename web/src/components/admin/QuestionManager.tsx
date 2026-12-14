@@ -15,13 +15,29 @@ export function QuestionManager({ seriesId, initial }: { seriesId: string; initi
   const [error, setError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const [savingOrder, setSavingOrder] = useState(false);
+  const [translatingAll, setTranslatingAll] = useState(false);
+  const [viewLang, setViewLang] = useState<'en' | 'mr' | 'both'>('en');
 
   const approved = questions.filter((q) => q.review_status === 'APPROVED');
   const drafts = questions.filter((q) => q.review_status !== 'APPROVED');
+  const missingMrCount = questions.filter((q) => !q.question_text_mr || !q.option_a_mr).length;
 
   async function refresh() {
     setQuestions(await api<Question[]>(`/api/admin/test-series/${seriesId}/questions`));
     router.refresh();
+  }
+
+  async function translateAllMissing() {
+    setError(null);
+    setTranslatingAll(true);
+    try {
+      await api(`/api/admin/test-series/${seriesId}/translate`, { method: 'POST', json: {} });
+      await refresh();
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setTranslatingAll(false);
+    }
   }
 
   async function move(index: number, delta: number) {
@@ -59,10 +75,36 @@ export function QuestionManager({ seriesId, initial }: { seriesId: string; initi
   return (
     <div className="space-y-6">
       {error && <Alert>{error}</Alert>}
-      <div className="flex items-center justify-between">
-        <h2 className="text-lg font-semibold">Approved questions <span className="text-muted">({approved.length})</span></h2>
-        <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="text-lg font-semibold">
+          Approved questions <span className="text-muted">({approved.length})</span>
+        </h2>
+        <div className="flex flex-wrap items-center gap-2.5">
           {savingOrder && <span className="text-xs text-muted">Saving order…</span>}
+          {missingMrCount > 0 && (
+            <Button size="sm" variant="secondary" loading={translatingAll} onClick={translateAllMissing}>
+              Translate {missingMrCount} missing to Marathi
+            </Button>
+          )}
+          <div className="inline-flex rounded-lg border border-line bg-sunken p-0.5 text-xs font-medium">
+            {([
+              ['en', 'EN'],
+              ['mr', 'मराठी'],
+              ['both', 'Both'],
+            ] as const).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setViewLang(key)}
+                className={cx(
+                  'rounded-md px-2.5 py-1 transition-colors cursor-pointer',
+                  viewLang === key ? 'bg-surface text-ink shadow-2xs' : 'text-muted hover:text-ink',
+                )}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
           <Button size="sm" onClick={() => setEditing('new')} disabled={editing === 'new'}>Add question</Button>
         </div>
       </div>
@@ -92,55 +134,92 @@ export function QuestionManager({ seriesId, initial }: { seriesId: string; initi
         />
       ) : (
         <ol className="space-y-3">
-          {approved.map((q, i) => (
-            <li key={q.id}>
-              <Card className={cx('p-5', editing === q.id && 'border-brand-200')}>
-                {editing === q.id ? (
-                  <QuestionEditor
-                    idPrefix={q.id}
-                    initial={q}
-                    onCancel={() => setEditing(null)}
-                    onSave={async (input) => {
-                      await api(`/api/admin/questions/${q.id}`, { method: 'PUT', json: input });
-                      setEditing(null);
-                      await refresh();
-                    }}
-                  />
-                ) : (
-                  <div className="flex gap-4">
-                    <div className="flex flex-col items-center gap-1 text-muted">
-                      <button type="button" aria-label="Move up" disabled={i === 0 || savingOrder} onClick={() => move(i, -1)} className="rounded p-0.5 hover:bg-sunken disabled:opacity-30">▲</button>
-                      <span className="text-sm font-semibold tabular-nums text-ink">{i + 1}</span>
-                      <button type="button" aria-label="Move down" disabled={i === approved.length - 1 || savingOrder} onClick={() => move(i, 1)} className="rounded p-0.5 hover:bg-sunken disabled:opacity-30">▼</button>
+          {approved.map((q, i) => {
+            const showEn = viewLang === 'en' || viewLang === 'both';
+            const showMr = viewLang === 'mr' || viewLang === 'both';
+            return (
+              <li key={q.id}>
+                <Card className={cx('p-5', editing === q.id && 'border-brand-200')}>
+                  {editing === q.id ? (
+                    <QuestionEditor
+                      idPrefix={q.id}
+                      initial={q}
+                      onCancel={() => setEditing(null)}
+                      onSave={async (input) => {
+                        await api(`/api/admin/questions/${q.id}`, { method: 'PUT', json: input });
+                        setEditing(null);
+                        await refresh();
+                      }}
+                    />
+                  ) : (
+                    <div className="flex gap-4">
+                      <div className="flex flex-col items-center gap-1 text-muted">
+                        <button type="button" aria-label="Move up" disabled={i === 0 || savingOrder} onClick={() => move(i, -1)} className="rounded p-0.5 hover:bg-sunken disabled:opacity-30">▲</button>
+                        <span className="text-sm font-semibold tabular-nums text-ink">{i + 1}</span>
+                        <button type="button" aria-label="Move down" disabled={i === approved.length - 1 || savingOrder} onClick={() => move(i, 1)} className="rounded p-0.5 hover:bg-sunken disabled:opacity-30">▼</button>
+                      </div>
+                      <div className="min-w-0 flex-1 space-y-3">
+                        {showEn && (
+                          <div>
+                            {viewLang === 'both' && (
+                              <span className="mb-1 inline-block rounded bg-brand-50 px-1.5 py-0.5 text-[10px] font-bold uppercase text-brand-700">English</span>
+                            )}
+                            <p className="font-medium text-ink">{q.question_text}</p>
+                            <ul className="mt-2 grid gap-1 text-sm sm:grid-cols-2">
+                              {(['A', 'B', 'C', 'D'] as const).map((l) => (
+                                <li key={l} className={cx(q.correct_answer === l ? 'font-medium text-ok' : 'text-ink-2')}>
+                                  {l}. {q[`option_${l.toLowerCase()}` as 'option_a']} {q.correct_answer === l && '✓'}
+                                </li>
+                              ))}
+                            </ul>
+                            {q.explanation && <p className="mt-2 text-xs text-muted">Explanation: {q.explanation}</p>}
+                          </div>
+                        )}
+
+                        {showMr && (
+                          <div className={cx(viewLang === 'both' && 'border-t border-line/60 pt-3')}>
+                            {viewLang === 'both' && (
+                              <span className="mb-1 inline-block rounded bg-purple-50 px-1.5 py-0.5 text-[10px] font-bold uppercase text-purple-700">मराठी</span>
+                            )}
+                            <p className="font-medium text-ink">
+                              {q.question_text_mr || <span className="italic text-muted">{q.question_text} (pending Marathi)</span>}
+                            </p>
+                            <ul className="mt-2 grid gap-1 text-sm sm:grid-cols-2">
+                              {(['A', 'B', 'C', 'D'] as const).map((l) => (
+                                <li key={l} className={cx(q.correct_answer === l ? 'font-medium text-ok' : 'text-ink-2')}>
+                                  {l}. {q[`option_${l.toLowerCase()}_mr` as 'option_a_mr'] || q[`option_${l.toLowerCase()}` as 'option_a']} {q.correct_answer === l && '✓'}
+                                </li>
+                              ))}
+                            </ul>
+                            {(q.explanation_mr || q.explanation) && (
+                              <p className="mt-2 text-xs text-muted">स्पष्टीकरण: {q.explanation_mr || q.explanation}</p>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                      <div className="flex shrink-0 flex-col items-end gap-2">
+                        {q.question_text_mr ? (
+                          <span className="rounded bg-purple-50 px-1.5 py-0.5 text-[10px] font-semibold text-purple-700">EN + मराठी</span>
+                        ) : (
+                          <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700">EN only</span>
+                        )}
+                        {q.source !== 'MANUAL' && <span className="text-[11px] uppercase tracking-wide text-faint">{q.source.replace('_', ' ').toLowerCase()}</span>}
+                        <Button size="sm" variant="ghost" onClick={() => setEditing(q.id)}>Edit</Button>
+                        {confirmDelete === q.id ? (
+                          <span className="flex gap-1">
+                            <Button size="sm" variant="danger" onClick={() => remove(q.id)}>Confirm</Button>
+                            <Button size="sm" variant="ghost" onClick={() => setConfirmDelete(null)}>No</Button>
+                          </span>
+                        ) : (
+                          <Button size="sm" variant="ghost" className="text-bad" onClick={() => setConfirmDelete(q.id)}>Delete</Button>
+                        )}
+                      </div>
                     </div>
-                    <div className="min-w-0 flex-1">
-                      <p className="font-medium text-ink">{q.question_text}</p>
-                      <ul className="mt-2 grid gap-1 text-sm sm:grid-cols-2">
-                        {(['A', 'B', 'C', 'D'] as const).map((l) => (
-                          <li key={l} className={cx(q.correct_answer === l ? 'font-medium text-ok' : 'text-ink-2')}>
-                            {l}. {q[`option_${l.toLowerCase()}` as 'option_a']} {q.correct_answer === l && '✓'}
-                          </li>
-                        ))}
-                      </ul>
-                      {q.explanation && <p className="mt-2 text-xs text-muted">Explanation: {q.explanation}</p>}
-                    </div>
-                    <div className="flex shrink-0 flex-col items-end gap-2">
-                      {q.source !== 'MANUAL' && <span className="text-[11px] uppercase tracking-wide text-faint">{q.source.replace('_', ' ').toLowerCase()}</span>}
-                      <Button size="sm" variant="ghost" onClick={() => setEditing(q.id)}>Edit</Button>
-                      {confirmDelete === q.id ? (
-                        <span className="flex gap-1">
-                          <Button size="sm" variant="danger" onClick={() => remove(q.id)}>Confirm</Button>
-                          <Button size="sm" variant="ghost" onClick={() => setConfirmDelete(null)}>No</Button>
-                        </span>
-                      ) : (
-                        <Button size="sm" variant="ghost" className="text-bad" onClick={() => setConfirmDelete(q.id)}>Delete</Button>
-                      )}
-                    </div>
-                  </div>
-                )}
-              </Card>
-            </li>
-          ))}
+                  )}
+                </Card>
+              </li>
+            );
+          })}
         </ol>
       )}
 

@@ -15,6 +15,7 @@ export type SeriesReleaseState = 'AVAILABLE' | 'LOCKED' | 'UPCOMING';
 export type PromoDiscountType = 'PERCENTAGE' | 'FIXED';
 export type NoteFileType = 'PDF' | 'DOCX' | 'DOC';
 export type NoteMaterialType = 'NOTE' | 'PYQ';
+export type TestLanguage = 'en' | 'mr';
 
 export interface User {
   id: string;
@@ -51,7 +52,9 @@ export interface Course {
 export interface TestSeries {
   id: string;
   title: string;
+  title_mr?: string | null;
   description: string | null;
+  description_mr?: string | null;
   price: number;
   currency: string;
   is_free: boolean;
@@ -59,6 +62,8 @@ export interface TestSeries {
   negative_marks: number;
   status: TestStatus;
   instructions: string | null;
+  instructions_mr?: string | null;
+  source_language?: TestLanguage;
   course_id: string | null;
   release_after_days: number;
   created_at: string;
@@ -184,13 +189,17 @@ export interface DailyTestResult extends DailyTestAttempt {
 export interface PublicTestSeries {
   id: string;
   title: string;
+  title_mr?: string | null;
   description: string | null;
+  description_mr?: string | null;
   price: number;
   currency: string;
   is_free: boolean;
   duration_minutes: number;
   negative_marks: number;
   instructions: string | null;
+  instructions_mr?: string | null;
+  source_language?: TestLanguage;
   published_at: string | null;
   question_count: number;
   access: AccessState;
@@ -239,12 +248,19 @@ export interface Question {
   id: string;
   test_series_id: string;
   question_text: string;
+  question_text_mr?: string | null;
   option_a: string;
+  option_a_mr?: string | null;
   option_b: string;
+  option_b_mr?: string | null;
   option_c: string;
+  option_c_mr?: string | null;
   option_d: string;
+  option_d_mr?: string | null;
   correct_answer: AnswerOption;
   explanation: string | null;
+  explanation_mr?: string | null;
+  source_language?: TestLanguage;
   question_order: number;
   source: QuestionSource;
   source_document_id: string | null;
@@ -257,10 +273,16 @@ export interface Question {
 export interface StudentQuestion {
   id: string;
   question_text: string;
+  question_text_mr?: string | null;
   option_a: string;
+  option_a_mr?: string | null;
   option_b: string;
+  option_b_mr?: string | null;
   option_c: string;
+  option_c_mr?: string | null;
   option_d: string;
+  option_d_mr?: string | null;
+  source_language?: TestLanguage;
   question_order: number;
 }
 
@@ -310,18 +332,25 @@ export interface ReviewItem {
   question_id: string;
   question_order: number;
   question_text: string;
+  question_text_mr?: string | null;
   option_a: string;
+  option_a_mr?: string | null;
   option_b: string;
+  option_b_mr?: string | null;
   option_c: string;
+  option_c_mr?: string | null;
   option_d: string;
+  option_d_mr?: string | null;
   correct_answer: AnswerOption;
   explanation: string | null;
+  explanation_mr?: string | null;
   selected_answer: AnswerOption | null;
   is_correct: boolean | null;
 }
 
 export interface AttemptResult extends Attempt {
   test_title: string;
+  test_title_mr?: string | null;
   duration_minutes: number;
   review: ReviewItem[];
 }

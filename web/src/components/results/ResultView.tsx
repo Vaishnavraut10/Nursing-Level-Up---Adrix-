@@ -1,11 +1,17 @@
-import type { AttemptResult } from '@/types';
-import { Card, cx } from '@/components/ui';
-import { formatDateTime, formatDuration, formatPercent } from '@/lib/format';
+'use client';
 
-export function ScoreSummary({ result }: { result: AttemptResult }) {
+import type { AttemptResult, TestLanguage } from '@/types';
+import { ButtonLink, Card, cx } from '@/components/ui';
+import { formatDateTime, formatDuration, formatPercent } from '@/lib/format';
+import { LanguageToggle, useTestLanguage } from '@/components/test/LanguageToggle';
+import { pickLocalizedText } from '@/lib/bilingual';
+
+export function ScoreSummary({ result, lang = 'en' }: { result: AttemptResult; lang?: TestLanguage }) {
   const pct = Number(result.percentage ?? 0);
   const verdict = pct >= 80 ? 'Excellent work' : pct >= 60 ? 'Good attempt' : pct >= 40 ? 'Keep practising' : 'Review the explanations';
   const circumference = 2 * Math.PI * 52;
+  const displayTitle = pickLocalizedText(result.test_title, result.test_title_mr, lang);
+
   return (
     <Card className="grid gap-8 p-6 sm:grid-cols-[auto_1fr] sm:p-8">
       <div className="relative mx-auto size-40">
@@ -21,7 +27,7 @@ export function ScoreSummary({ result }: { result: AttemptResult }) {
       </div>
       <div>
         <div className="text-sm font-medium text-brand-600">{verdict}</div>
-        <h1 className="mt-1 text-2xl font-semibold sm:text-3xl">{result.test_title}</h1>
+        <h1 className="mt-1 text-2xl font-semibold sm:text-3xl">{displayTitle}</h1>
         <p className="mt-1 text-sm text-muted">Completed {formatDateTime(result.submitted_at)}</p>
         <dl className="mt-6 grid grid-cols-2 gap-4 sm:grid-cols-4">
           <div className="rounded-lg bg-ok-50 p-3"><dt className="text-xs text-ok">Correct</dt><dd className="font-serif text-2xl tabular-nums">{result.correct_answers}</dd></div>
@@ -34,18 +40,21 @@ export function ScoreSummary({ result }: { result: AttemptResult }) {
   );
 }
 
-export function QuestionReview({ result }: { result: AttemptResult }) {
+export function QuestionReview({ result, lang = 'en' }: { result: AttemptResult; lang?: TestLanguage }) {
   return (
     <ol className="space-y-4">
       {result.review.map((q) => {
         const state = q.selected_answer === null ? 'skipped' : q.is_correct ? 'correct' : 'wrong';
+        const questionText = pickLocalizedText(q.question_text, q.question_text_mr, lang);
+        const explanationText = pickLocalizedText(q.explanation, q.explanation_mr, lang);
+
         return (
           <li key={q.question_id}>
             <Card className="p-5 sm:p-6">
               <div className="flex items-start justify-between gap-4">
                 <p className="font-medium leading-relaxed text-ink">
                   <span className="mr-2 text-muted">Q{q.question_order}.</span>
-                  {q.question_text}
+                  {questionText}
                 </p>
                 <span className={cx('shrink-0 rounded-full px-2.5 py-0.5 text-xs font-medium',
                   state === 'correct' && 'bg-ok-50 text-ok', state === 'wrong' && 'bg-bad-50 text-bad', state === 'skipped' && 'bg-sunken text-muted')}>
@@ -54,7 +63,12 @@ export function QuestionReview({ result }: { result: AttemptResult }) {
               </div>
               <ul className="mt-4 grid gap-2 sm:grid-cols-2">
                 {(['A', 'B', 'C', 'D'] as const).map((letter) => {
-                  const text = q[`option_${letter.toLowerCase()}` as 'option_a'];
+                  const lower = letter.toLowerCase();
+                  const text = pickLocalizedText(
+                    q[`option_${lower}` as 'option_a'],
+                    q[`option_${lower}_mr` as 'option_a_mr'],
+                    lang,
+                  );
                   const isCorrect = q.correct_answer === letter;
                   const isPicked = q.selected_answer === letter;
                   return (
@@ -67,9 +81,12 @@ export function QuestionReview({ result }: { result: AttemptResult }) {
                   );
                 })}
               </ul>
-              {q.explanation && (
+              {explanationText && (
                 <p className="mt-4 rounded-lg bg-sunken px-4 py-3 text-sm leading-relaxed text-ink-2">
-                  <span className="font-semibold text-ink">Explanation: </span>{q.explanation}
+                  <span className="font-semibold text-ink">
+                    {lang === 'mr' ? 'स्पष्टीकरण (Explanation): ' : 'Explanation: '}
+                  </span>
+                  {explanationText}
                 </p>
               )}
             </Card>
@@ -77,5 +94,31 @@ export function QuestionReview({ result }: { result: AttemptResult }) {
         );
       })}
     </ol>
+  );
+}
+
+export function BilingualResultView({ result }: { result: AttemptResult }) {
+  const [lang, setLang] = useTestLanguage('en');
+
+  return (
+    <>
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <span className="inline-flex items-center rounded-full bg-purple-50 px-3 py-1 text-xs font-semibold text-purple-700 ring-1 ring-inset ring-purple-200">
+          Review in English or मराठी
+        </span>
+        <LanguageToggle lang={lang} onChange={setLang} />
+      </div>
+      <ScoreSummary result={result} lang={lang} />
+      <div className="mt-6 flex flex-wrap gap-2">
+        <ButtonLink href="/dashboard" variant="secondary">Back to dashboard</ButtonLink>
+      </div>
+      <div className="mb-4 mt-12 flex flex-wrap items-center justify-between gap-3">
+        <h2 className="text-2xl font-semibold">
+          {lang === 'mr' ? 'प्रश्ननिहाय पुनरावलोकन (Question-wise review)' : 'Question-wise review'}
+        </h2>
+        <LanguageToggle lang={lang} onChange={setLang} compact />
+      </div>
+      <QuestionReview result={result} lang={lang} />
+    </>
   );
 }

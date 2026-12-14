@@ -22,10 +22,11 @@ export default async function AdminTestSeriesDetail({ params }: { params: Promis
     <>
       <AdminHeader
         back={{ href: '/admin/test-series', label: 'Test series' }}
-        title={<span className="flex flex-wrap items-center gap-3">{s.title} <StatusBadge status={s.status} /></span>}
+        title={<span className="flex flex-wrap items-center gap-3">{s.title} <StatusBadge status={s.status} /> <span className="rounded-full bg-purple-50 px-2.5 py-0.5 text-xs font-semibold text-purple-700 ring-1 ring-purple-200">EN + मराठी</span></span>}
         description={`${formatPrice(s.price, s.is_free, s.currency)} · ${s.duration_minutes} minutes · ${s.negative_marks > 0 ? `-${s.negative_marks} negative marking` : 'No negative marking'} · created ${formatDateTime(s.created_at)}`}
         actions={
           <>
+            <ActionButton endpoint={`${base}/translate`} label="Sync EN ↔ मराठी" variant="secondary" />
             <ButtonLink href={`/admin/test-series/${id}/edit`} variant="secondary" size="sm">Edit</ButtonLink>
             {s.status !== 'PUBLISHED' && (
               <ActionButton endpoint={`${base}/publish`} label="Publish" variant="primary"
@@ -62,7 +63,14 @@ export default async function AdminTestSeriesDetail({ params }: { params: Promis
               <ButtonLink href={`/admin/test-series/${id}/import`} size="sm" variant="secondary">Import</ButtonLink>
             </div>
           </div>
+          {s.title_mr && (
+            <div className="mt-4 rounded-lg border border-purple-200/70 bg-purple-50/40 px-3.5 py-2.5">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-purple-700">मराठी शीर्षक (Marathi Title)</div>
+              <div className="mt-0.5 text-sm font-medium text-ink">{s.title_mr}</div>
+            </div>
+          )}
           {s.description && <p className="mt-4 text-sm text-ink-2">{s.description}</p>}
+          {s.description_mr && <p className="mt-2 text-sm text-muted">{s.description_mr}</p>}
           {s.instructions && (
             <div className="mt-4">
               <div className="text-xs font-semibold uppercase tracking-wider text-muted">Instructions</div>

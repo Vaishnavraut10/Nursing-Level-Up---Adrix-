@@ -2,16 +2,24 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Alert, Button, Card, Field, Input, Select, Textarea } from '@/components/ui';
+import { Alert, Button, Card, Field, Input, Select, Textarea, cx } from '@/components/ui';
 import { api, errorMessage, fieldErrors } from '@/lib/api';
 import { testSeriesInputSchema } from '@/lib/validation';
-import type { TestSeries } from '@/types';
+import { detectScriptLanguage } from '@/lib/bilingual';
+import type { TestLanguage, TestSeries } from '@/types';
 
 const DEFAULT_INSTRUCTIONS = [
   'Each question has exactly one correct answer.',
   'Review the negative marking rules specified for this test.',
   'You can move between questions and mark any of them for review.',
   'The test submits automatically when the timer reaches zero.',
+].join('\n');
+
+const DEFAULT_INSTRUCTIONS_MR = [
+  'प्रत्येक प्रश्नाला फक्त एकच बरोबर उत्तर आहे.',
+  'या चाचणीसाठी दिलेल्या नकारात्मक गुणांकनाचे नियम तपासा.',
+  'तुम्ही प्रश्नांमध्ये मागे-पुढे जाऊ शकता आणि कोणताही प्रश्न पुनरावलोकनासाठी चिन्हांकित करू शकता.',
+  'वेळ संपल्यानंतर चाचणी आपोआप सबमिट होईल.',
 ].join('\n');
 
 export function TestSeriesForm({
@@ -23,15 +31,21 @@ export function TestSeriesForm({
 }) {
   const router = useRouter();
   const editing = Boolean(initial);
+  const [langTab, setLangTab] = useState<'en' | 'mr' | 'both'>(initial?.source_language === 'mr' ? 'mr' : 'en');
+  const [translating, setTranslating] = useState(false);
+
   const [values, setValues] = useState({
     title: initial?.title ?? '',
+    title_mr: initial?.title_mr ?? '',
     description: initial?.description ?? '',
+    description_mr: initial?.description_mr ?? '',
     course_id: initial?.course_id ?? (courses.length > 0 ? courses[0].id : ''),
     is_free: initial?.is_free ?? true,
     price: String(initial?.price ?? 0),
     duration_minutes: String(initial?.duration_minutes ?? 30),
     negative_marks: String(initial?.negative_marks ?? 0),
     instructions: initial?.instructions ?? DEFAULT_INSTRUCTIONS,
+    instructions_mr: initial?.instructions_mr ?? (initial ? '' : DEFAULT_INSTRUCTIONS_MR),
     status: initial?.status ?? 'DRAFT',
     release_after_days: String(initial?.release_after_days ?? 0),
   });
@@ -42,10 +56,63 @@ export function TestSeriesForm({
   const set = (k: keyof typeof values) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) =>
     setValues((v) => ({ ...v, [k]: e.target.value }));
 
+  async function autoTranslate(direction: 'en-to-mr' | 'mr-to-en') {
+    setFormError(null);
+    setTranslating(true);
+    try {
+      const from: TestLanguage = direction === 'en-to-mr' ? 'en' : 'mr';
+      const to: TestLanguage = direction === 'en-to-mr' ? 'mr' : 'en';
+      const fields =
+        direction === 'en-to-mr'
+          ? {
+              title: values.title,
+              description: values.description,
+              instructions: values.instructions,
+            }
+          : {
+              title: values.title_mr,
+              description: values.description_mr,
+              instructions: values.instructions_mr,
+            };
+
+      const res = await api<{ fields: Record<string, string> }>('/api/admin/translate', {
+        method: 'POST',
+        json: { from, to, fields },
+      });
+
+      setValues((v) =>
+        direction === 'en-to-mr'
+          ? {
+              ...v,
+              title_mr: res.fields.title || v.title_mr,
+              description_mr: res.fields.description || v.description_mr,
+              instructions_mr: res.fields.instructions || v.instructions_mr,
+            }
+          : {
+              ...v,
+              title: res.fields.title || v.title,
+              description: res.fields.description || v.description,
+              instructions: res.fields.instructions || v.instructions,
+            },
+      );
+      setLangTab('both');
+    } catch (err) {
+      setFormError(errorMessage(err));
+    } finally {
+      setTranslating(false);
+    }
+  }
+
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
+    const detectedSource: TestLanguage =
+      values.title_mr.trim() && !values.title.trim()
+        ? 'mr'
+        : detectScriptLanguage(values.title || values.title_mr);
+
     const payload = {
       ...values,
+      source_language: detectedSource,
       course_id: values.course_id || null,
       price: values.is_free ? 0 : Number(values.price),
       duration_minutes: Number(values.duration_minutes),
@@ -75,16 +142,89 @@ export function TestSeriesForm({
     }
   }
 
+  const showEn = langTab === 'en' || langTab === 'both';
+  const showMr = langTab === 'mr' || langTab === 'both';
+
   return (
     <form onSubmit={onSubmit} noValidate>
       <Card className="space-y-5 p-6">
         {formError && <Alert>{formError}</Alert>}
-        <Field label="Title" htmlFor="title" error={errors.title} required>
-          <Input id="title" value={values.title} onChange={set('title')} maxLength={200} aria-invalid={Boolean(errors.title)} />
-        </Field>
-        <Field label="Description" htmlFor="description" error={errors.description} hint="Shown on the catalog card and detail page.">
-          <Textarea id="description" value={values.description} onChange={set('description')} rows={3} />
-        </Field>
+
+        {/* Bilingual Header Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-sunken/60 p-3">
+          <div>
+            <div className="text-xs font-semibold text-ink">Bilingual Content (English &amp; मराठी)</div>
+            <p className="text-[11px] text-muted">
+              Enter details in English OR Marathi — the other language is auto-translated on save if left blank.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex rounded-lg border border-line bg-surface p-0.5 text-xs font-medium">
+              {([
+                ['en', 'English'],
+                ['mr', 'मराठी'],
+                ['both', 'Both'],
+              ] as const).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setLangTab(key)}
+                  className={cx(
+                    'rounded-md px-2.5 py-1 transition-colors cursor-pointer',
+                    langTab === key ? 'bg-brand-600 text-white' : 'text-muted hover:text-ink',
+                  )}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              loading={translating}
+              disabled={!values.title.trim() && !values.title_mr.trim()}
+              onClick={() => autoTranslate(langTab === 'mr' || (!values.title.trim() && Boolean(values.title_mr.trim())) ? 'mr-to-en' : 'en-to-mr')}
+            >
+              {langTab === 'mr' || (!values.title.trim() && Boolean(values.title_mr.trim()))
+                ? 'Auto-translate MR → EN'
+                : 'Auto-translate EN → MR'}
+            </Button>
+          </div>
+        </div>
+
+        <div className={cx('grid gap-5', langTab === 'both' ? 'lg:grid-cols-2' : 'grid-cols-1')}>
+          {showEn && (
+            <div className="space-y-4">
+              {langTab === 'both' && <div className="text-xs font-bold uppercase tracking-wider text-brand-700">English</div>}
+              <Field label="Title (English)" htmlFor="title" error={errors.title} required={!values.title_mr.trim()}>
+                <Input id="title" value={values.title} onChange={set('title')} maxLength={200} placeholder="e.g. NORCET Mock Test 1" aria-invalid={Boolean(errors.title)} />
+              </Field>
+              <Field label="Description (English)" htmlFor="description" error={errors.description} hint="Shown on the catalog card and detail page.">
+                <Textarea id="description" value={values.description} onChange={set('description')} rows={3} />
+              </Field>
+              <Field label="Instructions (English)" htmlFor="instructions" error={errors.instructions} hint="One instruction per line.">
+                <Textarea id="instructions" value={values.instructions} onChange={set('instructions')} rows={4} />
+              </Field>
+            </div>
+          )}
+
+          {showMr && (
+            <div className="space-y-4">
+              {langTab === 'both' && <div className="text-xs font-bold uppercase tracking-wider text-purple-700">मराठी (Marathi)</div>}
+              <Field label="Title (मराठी)" htmlFor="title_mr" error={errors.title_mr} required={!values.title.trim()}>
+                <Input id="title_mr" value={values.title_mr} onChange={set('title_mr')} maxLength={200} placeholder="उदा. NORCET सराव चाचणी १" />
+              </Field>
+              <Field label="Description (मराठी)" htmlFor="description_mr" error={errors.description_mr} hint="मराठीत चाचणीचे वर्णन.">
+                <Textarea id="description_mr" value={values.description_mr} onChange={set('description_mr')} rows={3} />
+              </Field>
+              <Field label="Instructions (मराठी)" htmlFor="instructions_mr" error={errors.instructions_mr} hint="प्रत्येक ओळीवर एक सूचना.">
+                <Textarea id="instructions_mr" value={values.instructions_mr} onChange={set('instructions_mr')} rows={4} />
+              </Field>
+            </div>
+          )}
+        </div>
+
         {courses.length > 0 && (
           <Field label="Assign to Course" htmlFor="course_id" error={errors.course_id} hint="Test series will be bundled inside this course and released based on the drip schedule.">
             <Select id="course_id" value={values.course_id} onChange={set('course_id')}>
@@ -117,9 +257,6 @@ export function TestSeriesForm({
             <Input id="price" type="number" min={0} step="1" value={values.is_free ? '0' : values.price} onChange={set('price')} disabled={values.is_free} aria-invalid={Boolean(errors.price)} />
           </Field>
         </div>
-        <Field label="Instructions" htmlFor="instructions" error={errors.instructions} hint="One instruction per line.">
-          <Textarea id="instructions" value={values.instructions} onChange={set('instructions')} rows={5} />
-        </Field>
         <Field label="Status" htmlFor="status" error={errors.status} hint={editing ? 'Publishing requires at least one approved question.' : 'New test series start as drafts; publish after adding questions.'}>
           <Select id="status" value={values.status} onChange={set('status')} disabled={!editing}>
             <option value="DRAFT">Draft</option>

@@ -35,6 +35,9 @@ interface RawQuestion {
   options: string[];
   answer?: string;
   explanation?: string;
+  question_mr?: string;
+  options_mr?: string[];
+  explanation_mr?: string;
 }
 
 function finalize(raw: RawQuestion[], format: ParseResult['format']): ParseResult {
@@ -43,24 +46,32 @@ function finalize(raw: RawQuestion[], format: ParseResult['format']): ParseResul
   raw.forEach((r, i) => {
     const question = cleanText(r.question);
     const options = r.options.map(cleanText);
-    const excerpt = question.slice(0, 120) || options.join(' / ').slice(0, 120);
-    if (options.length !== 4) {
-      issues.push({ index: i + 1, message: `Expected 4 options, found ${options.length}`, excerpt });
+    const questionMr = cleanText(r.question_mr);
+    const optionsMr = (r.options_mr ?? []).map(cleanText).filter(Boolean);
+    const excerpt = (question || questionMr).slice(0, 120) || options.join(' / ').slice(0, 120);
+    if (options.length !== 4 && optionsMr.length !== 4) {
+      issues.push({ index: i + 1, message: `Expected 4 options, found ${options.length || optionsMr.length}`, excerpt });
       return;
     }
-    const answer = resolveAnswer(cleanText(r.answer), options);
+    const answer = resolveAnswer(cleanText(r.answer), options.length === 4 ? options : optionsMr);
     if (!answer) {
       issues.push({ index: i + 1, message: 'Correct answer missing or not one of A/B/C/D', excerpt });
       return;
     }
     const parsed = questionInputSchema.safeParse({
       question_text: question,
-      option_a: options[0],
-      option_b: options[1],
-      option_c: options[2],
-      option_d: options[3],
+      option_a: options[0] ?? '',
+      option_b: options[1] ?? '',
+      option_c: options[2] ?? '',
+      option_d: options[3] ?? '',
+      question_text_mr: questionMr || null,
+      option_a_mr: optionsMr[0] || null,
+      option_b_mr: optionsMr[1] || null,
+      option_c_mr: optionsMr[2] || null,
+      option_d_mr: optionsMr[3] || null,
       correct_answer: answer,
       explanation: cleanText(r.explanation) || null,
+      explanation_mr: cleanText(r.explanation_mr) || null,
     });
     if (!parsed.success) {
       issues.push({ index: i + 1, message: parsed.error.issues[0]?.message ?? 'Invalid question', excerpt });
@@ -71,23 +82,37 @@ function finalize(raw: RawQuestion[], format: ParseResult['format']): ParseResul
   return { questions, issues, format };
 }
 
-/** Accepts "B", "b", "(b)", "Option B", "B) text", "2" or the full text of the correct option. */
+const MARATHI_LETTER_MAP: Record<string, 'A' | 'B' | 'C' | 'D'> = {
+  'अ': 'A',
+  'आ': 'B',
+  'ब': 'B',
+  'क': 'C',
+  'ड': 'D',
+  'इ': 'C',
+  'ई': 'D',
+};
+
+/** Accepts "B", "b", "(b)", "Option B", "B) text", "2", Marathi "अ/ब/क/ड", or the full text of the correct option. */
 export function resolveAnswer(answer: string, options: string[]): 'A' | 'B' | 'C' | 'D' | null {
   if (!answer) return null;
   const a = answer.trim();
-  const letter = a.match(/^(?:option\s*)?\(?([a-d])\)?(?:[.):\s]|$)/i);
+  const letter = a.match(/^(?:option\s*|पर्याय\s*)?\(?([a-d])\)?(?:[.):\s]|$)/i);
   if (letter) return letter[1].toUpperCase() as 'A' | 'B' | 'C' | 'D';
+  const mrLetter = a.match(/^(?:पर्याय\s*)?\(?([अआबकडइई])\)?(?:[.):\s]|$)/);
+  if (mrLetter && MARATHI_LETTER_MAP[mrLetter[1]]) return MARATHI_LETTER_MAP[mrLetter[1]];
   if (/^[1-4]$/.test(a)) return (['A', 'B', 'C', 'D'] as const)[Number(a) - 1];
+  const mrDigit = a.match(/^[१२३४]$/);
+  if (mrDigit) return (['A', 'B', 'C', 'D'] as const)['१२३४'.indexOf(mrDigit[0])];
   const idx = options.findIndex((o) => o.toLowerCase() === a.toLowerCase());
   return idx >= 0 ? (['A', 'B', 'C', 'D'] as const)[idx] : null;
 }
 
 // ------------------------------------------------------------------ plain text
 
-const Q_START = /^(?:Q(?:uestion)?\s*)?(\d{1,4})\s*[.):\-]\s*(.+)$/i;
-const OPTION = /^\(?([A-Da-d])\s*[).:\-]\s*(.+)$/;
-const ANSWER = /^(?:correct\s*)?(?:answer|ans|key)\s*[:.\-]\s*(.+)$/i;
-const EXPLANATION = /^(?:explanation|rationale|reason)\s*[:.\-]\s*(.+)$/i;
+const Q_START = /^(?:Q(?:uestion)?\s*|प्र(?:श्न)?\.?\s*)?[0-9०-९]{1,4}\s*[.):\-]\s*(.+)$/i;
+const OPTION = /^\(?([A-Da-dअआबकडइई])\s*[).:\-]\s*(.+)$/;
+const ANSWER = /^(?:correct\s*)?(?:answer|ans|key|बरोबर\s*उत्तर|उत्तर)\s*[:.\-]\s*(.+)$/i;
+const EXPLANATION = /^(?:explanation|rationale|reason|स्पष्टीकरण|कारण)\s*[:.\-]\s*(.+)$/i;
 
 /**
  * Parses the common exam format:
@@ -118,7 +143,7 @@ export function parseTextMcqs(text: string): ParseResult {
       current.options.push(opt[2]);
       lastField = 'option';
     } else if (q) {
-      current = { question: q[2], options: [] };
+      current = { question: q[1], options: [] };
       raw.push(current);
       lastField = 'question';
     } else if (current && lastField === 'question' && current.options.length === 0) {
@@ -215,6 +240,7 @@ const pick = (o: Loose, keys: string[]) => {
 function fromLooseObject(o: Loose): RawQuestion {
   const lower: Loose = Object.fromEntries(Object.entries(o).map(([k, v]) => [k.toLowerCase().replace(/[\s-]+/g, '_'), v]));
   const optionsArray = Array.isArray(lower.options) ? (lower.options as unknown[]).map(String) : null;
+  const optionsMrArray = Array.isArray(lower.options_mr) ? (lower.options_mr as unknown[]).map(String) : null;
   return {
     question: pick(lower, ['question_text', 'question', 'q', 'stem']),
     options: optionsArray ?? [
@@ -223,8 +249,16 @@ function fromLooseObject(o: Loose): RawQuestion {
       pick(lower, ['option_c', 'c', 'optionc']),
       pick(lower, ['option_d', 'd', 'optiond']),
     ].filter((x): x is string => x !== undefined),
+    question_mr: pick(lower, ['question_text_mr', 'question_mr', 'marathi_question']),
+    options_mr: optionsMrArray ?? [
+      pick(lower, ['option_a_mr', 'a_mr']),
+      pick(lower, ['option_b_mr', 'b_mr']),
+      pick(lower, ['option_c_mr', 'c_mr']),
+      pick(lower, ['option_d_mr', 'd_mr']),
+    ].filter((x): x is string => x !== undefined),
     answer: pick(lower, ['correct_answer', 'answer', 'correct', 'ans', 'key']),
     explanation: pick(lower, ['explanation', 'rationale', 'reason']),
+    explanation_mr: pick(lower, ['explanation_mr', 'rationale_mr']),
   };
 }
 

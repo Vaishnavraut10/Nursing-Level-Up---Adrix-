@@ -7,3 +7,4 @@ ALTER TABLE notes
 CREATE INDEX IF NOT EXISTS idx_notes_material_type ON notes (material_type);
 CREATE INDEX IF NOT EXISTS idx_notes_exam_name ON notes (exam_name);
 CREATE INDEX IF NOT EXISTS idx_notes_exam_year ON notes (exam_year);
+

@@ -122,11 +122,11 @@ export function StructuredImport({ seriesId }: { seriesId: string }) {
 
   return (
     <Card className="p-6">
-      <h2 className="font-sans text-base font-semibold">Structured import</h2>
+      <h2 className="font-sans text-base font-semibold">Structured import (English or मराठी)</h2>
       <p className="mt-1 text-sm text-muted">
-        HTML, CSV, JSON or text files that already contain questions with answers. Supports numbered text
-        (“1. … A) … Answer: B”), HTML tables with Question/A/B/C/D/Answer columns, <code className="text-xs">.question</code>/<code className="text-xs">.option</code> markup,
-        and CSV/JSON with <code className="text-xs">question, option_a…option_d, correct_answer, explanation</code>.
+        HTML, CSV, JSON or text files in English or Marathi (मराठी) — questions are automatically made available in both English and Marathi when saved. Supports numbered text
+        (“1. … A) … Answer: B” or “१. … अ) … उत्तर: ब”), HTML tables with Question/A/B/C/D/Answer columns, <code className="text-xs">.question</code>/<code className="text-xs">.option</code> markup,
+        and CSV/JSON with <code className="text-xs">question, option_a…option_d, correct_answer, explanation</code> (and optional <code className="text-xs">*_mr</code> columns).
       </p>
 
       {!result && (
@@ -230,9 +230,9 @@ export function StructuredImport({ seriesId }: { seriesId: string }) {
                   <div className="flex gap-3 text-sm">
                     <span className="font-semibold text-muted">{i + 1}.</span>
                     <div className="min-w-0 flex-1">
-                      <p className="font-medium text-ink">{q.question_text}</p>
+                      <p className="font-medium text-ink">{q.question_text || q.question_text_mr}</p>
                       <p className="mt-1 text-xs text-muted">
-                        {(['A', 'B', 'C', 'D'] as const).map((l) => `${l}) ${q[`option_${l.toLowerCase()}` as 'option_a']}`).join('   ')}
+                        {(['A', 'B', 'C', 'D'] as const).map((l) => `${l}) ${q[`option_${l.toLowerCase()}` as 'option_a'] || q[`option_${l.toLowerCase()}_mr` as 'option_a_mr'] || ''}`).join('   ')}
                       </p>
                       <p className="mt-1 text-xs font-medium text-ok">Answer: {q.correct_answer}</p>
                     </div>

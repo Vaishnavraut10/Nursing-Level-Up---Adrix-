@@ -88,9 +88,13 @@ const optionalText = (max: number) =>
     .nullable()
     .transform((v) => (v ? v : null));
 
+export const testLanguageSchema = z.enum(['en', 'mr']);
+
 export const testSeriesBaseSchema = z.object({
-  title: z.string().trim().min(1, 'Title is required').max(200, 'Title must be at most 200 characters'),
+  title: z.string().trim().max(200, 'Title must be at most 200 characters').optional().default(''),
+  title_mr: optionalText(200),
   description: optionalText(5000),
+  description_mr: optionalText(5000),
   is_free: z.boolean(),
   price: z.coerce.number().min(0, 'Price must be 0 or more').max(100000, 'Price is too high'),
   currency: z.literal('INR').default('INR'),
@@ -101,12 +105,18 @@ export const testSeriesBaseSchema = z.object({
     .max(600, 'Duration must be at most 600 minutes'),
   negative_marks: z.coerce.number().min(0, 'Negative marks cannot be negative').max(10).default(0),
   instructions: optionalText(10000),
+  instructions_mr: optionalText(10000),
+  source_language: testLanguageSchema.optional(),
   status: testStatusSchema.default('DRAFT'),
   course_id: z.string().uuid().optional().nullable().transform((v) => v || null),
   release_after_days: z.coerce.number().int().min(0).max(365).default(0),
 });
 
 export const testSeriesInputSchema = testSeriesBaseSchema
+  .refine((v) => Boolean((v.title && v.title.trim().length > 0) || (v.title_mr && v.title_mr.trim().length > 0)), {
+    message: 'Title is required (in English or Marathi)',
+    path: ['title'],
+  })
   .refine((v) => !v.is_free || v.price === 0, { message: 'Free tests must have price 0', path: ['price'] });
 
 export type TestSeriesInput = z.infer<typeof testSeriesInputSchema>;
@@ -161,19 +171,73 @@ export const courseInputSchema = z
 
 export type CourseInput = z.infer<typeof courseInputSchema>;
 
-export const questionInputSchema = z.object({
-  question_text: z.string().trim().min(1, 'Question is required').max(5000),
-  option_a: z.string().trim().min(1, 'Option A is required').max(1000),
-  option_b: z.string().trim().min(1, 'Option B is required').max(1000),
-  option_c: z.string().trim().min(1, 'Option C is required').max(1000),
-  option_d: z.string().trim().min(1, 'Option D is required').max(1000),
-  correct_answer: z
-    .string()
-    .trim()
-    .transform((v) => v.toUpperCase())
-    .pipe(answerOptionSchema),
-  explanation: optionalText(5000),
-});
+export const questionInputSchema = z
+  .object({
+    question_text: z.string().trim().max(5000).optional().default(''),
+    option_a: z.string().trim().max(1000).optional().default(''),
+    option_b: z.string().trim().max(1000).optional().default(''),
+    option_c: z.string().trim().max(1000).optional().default(''),
+    option_d: z.string().trim().max(1000).optional().default(''),
+    question_text_mr: optionalText(5000),
+    option_a_mr: optionalText(1000),
+    option_b_mr: optionalText(1000),
+    option_c_mr: optionalText(1000),
+    option_d_mr: optionalText(1000),
+    correct_answer: z
+      .string()
+      .trim()
+      .transform((v) => v.toUpperCase())
+      .pipe(answerOptionSchema),
+    explanation: optionalText(5000),
+    explanation_mr: optionalText(5000),
+    source_language: testLanguageSchema.optional(),
+  })
+  .superRefine((v, ctx) => {
+    const enFields = [
+      ['question_text', v.question_text, 'Question is required'],
+      ['option_a', v.option_a, 'Option A is required'],
+      ['option_b', v.option_b, 'Option B is required'],
+      ['option_c', v.option_c, 'Option C is required'],
+      ['option_d', v.option_d, 'Option D is required'],
+    ] as const;
+    const mrFields = [
+      ['question_text_mr', v.question_text_mr ?? '', 'Marathi question is required'],
+      ['option_a_mr', v.option_a_mr ?? '', 'Marathi Option A is required'],
+      ['option_b_mr', v.option_b_mr ?? '', 'Marathi Option B is required'],
+      ['option_c_mr', v.option_c_mr ?? '', 'Marathi Option C is required'],
+      ['option_d_mr', v.option_d_mr ?? '', 'Marathi Option D is required'],
+    ] as const;
+
+    const enFilledCount = enFields.filter(([, val]) => val.trim().length > 0).length;
+    const mrFilledCount = mrFields.filter(([, val]) => val.trim().length > 0).length;
+    const hasCompleteEn = enFilledCount === 5;
+    const hasCompleteMr = mrFilledCount === 5;
+
+    if (!hasCompleteEn && !hasCompleteMr) {
+      if (mrFilledCount > enFilledCount) {
+        for (const [pathKey, val, msg] of mrFields) {
+          if (!val.trim()) ctx.addIssue({ code: z.ZodIssueCode.custom, path: [pathKey], message: msg });
+        }
+      } else {
+        for (const [pathKey, val, msg] of enFields) {
+          if (!val.trim()) ctx.addIssue({ code: z.ZodIssueCode.custom, path: [pathKey], message: msg });
+        }
+      }
+      return;
+    }
+
+    // If admin started filling the secondary language manually, require all 5 fields in it too
+    if (enFilledCount > 0 && !hasCompleteEn) {
+      for (const [pathKey, val, msg] of enFields) {
+        if (!val.trim()) ctx.addIssue({ code: z.ZodIssueCode.custom, path: [pathKey], message: msg });
+      }
+    }
+    if (mrFilledCount > 0 && !hasCompleteMr) {
+      for (const [pathKey, val, msg] of mrFields) {
+        if (!val.trim()) ctx.addIssue({ code: z.ZodIssueCode.custom, path: [pathKey], message: msg });
+      }
+    }
+  });
 
 export type QuestionInput = z.infer<typeof questionInputSchema>;
 
